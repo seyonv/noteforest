@@ -1,0 +1,55 @@
+name: NotesApp
+options:
+  bundleIdPrefix: com.notesapp
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+  groupSortPosition: top
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+
+targets:
+  NotesApp:
+    type: application
+    platform: macOS
+    sources:
+      - path: NotesApp
+      - path: NotesAppMac
+    resources:
+      - path: Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.notesapp.mac
+        PRODUCT_NAME: Notes
+        INFOPLIST_FILE: NotesAppMac/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NotesAppMac/NotesApp.entitlements
+        GENERATE_INFOPLIST_FILE: true
+
+  NotesAppiOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: NotesApp
+      - path: NotesAppiOS
+    resources:
+      - path: Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.notesapp.ios
+        PRODUCT_NAME: Notes
+        INFOPLIST_FILE: NotesAppiOS/Info.plist
+        GENERATE_INFOPLIST_FILE: true
+
+  NotesAppTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: NotesApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.notesapp.tests
