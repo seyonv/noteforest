@@ -48,8 +48,13 @@ targets:
     platform: macOS
     sources:
       - path: Tests
-    dependencies:
-      - target: NotesApp
+      - path: NotesApp/Models
+      - path: NotesApp/Services
+      - path: NotesApp/ViewModels
+      - path: NotesApp/Views/Components
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.notesapp.tests
+        TEST_HOST: ""
+        BUNDLE_LOADER: ""
+        GENERATE_INFOPLIST_FILE: true
