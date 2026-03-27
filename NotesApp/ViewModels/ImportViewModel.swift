@@ -93,6 +93,46 @@ final class ImportViewModel {
         phase = .browsing
     }
 
+    /// Rebuild tree from SwiftData on return visits (when TreeViewModel is empty but DB has data)
+    func rebuildTreeFromDatabase(categories: [CategoryNode]) {
+        guard treeViewModel.roots.isEmpty && !categories.isEmpty else { return }
+
+        let roots = categories.filter { $0.parent == nil }
+
+        func buildTreeNode(_ category: CategoryNode) -> CategoryTreeStore.TreeNode {
+            var node = CategoryTreeStore.TreeNode(name: category.name, depth: category.depth)
+            // Preserve the SwiftData ID so note filtering works
+            node = CategoryTreeStore.TreeNode(name: category.name, depth: category.depth)
+            node.noteCount = category.notes.count
+            node.children = category.children
+                .sorted(by: { $0.sortOrder < $1.sortOrder })
+                .map { buildTreeNode($0) }
+            return node
+        }
+
+        // We need TreeNode to allow setting ID — but it generates its own.
+        // Instead, build TreeNodeState directly.
+        func buildState(_ category: CategoryNode) -> TreeNodeState {
+            TreeNodeState(
+                id: category.id,
+                name: category.name,
+                depth: category.depth,
+                noteCount: category.notes.count,
+                children: category.children
+                    .sorted(by: { $0.sortOrder < $1.sortOrder })
+                    .map { buildState($0) },
+                isExpanded: true,
+                isNew: false
+            )
+        }
+
+        treeViewModel.roots = roots
+            .sorted(by: { $0.sortOrder < $1.sortOrder })
+            .map { buildState($0) }
+        treeViewModel.phase = .complete
+        phase = .browsing
+    }
+
     // MARK: - Core categorization pipeline
 
     private func runCategorization(modelContext: ModelContext) async {

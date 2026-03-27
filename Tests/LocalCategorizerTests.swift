@@ -5,38 +5,59 @@ import Testing
     let categorizer = LocalCategorizer()
     let note = ParsedNote(title: "Errands", body: "Pick up dry cleaning", sourceFilename: "errands.md", originalCreatedAt: nil)
     let path = categorizer.categorizeOne(note)
-    #expect(path.first == "Errands & Tasks")
+    #expect(path.first == "Personal")
+    #expect(path.last == "Shopping & Errands")
 }
 
 @Test func categorizePokerHand() {
     let categorizer = LocalCategorizer()
-    let note = ParsedNote(title: "Poker Session", body: "Flopped a set on the turn, villain bet the pot", sourceFilename: "poker.md", originalCreatedAt: nil)
+    let note = ParsedNote(title: "Poker Session", body: "Played the tournament, went all-in preflop", sourceFilename: "poker.md", originalCreatedAt: nil)
     let path = categorizer.categorizeOne(note)
-    #expect(path.first == "Poker")
+    #expect(path.first == "Personal")
+    #expect(path.last == "Poker & Hobbies")
 }
 
-@Test func categorizePokerSubCategory() {
+@Test func categorizeCodeSnippet() {
     let categorizer = LocalCategorizer()
-    // Use clear poker keywords in the title to trigger Poker category
-    let note = ParsedNote(title: "Poker Hand Review", body: "Board was K-Q-7 on the flop, I had pocket queens", sourceFilename: "hand.md", originalCreatedAt: nil)
+    let note = ParsedNote(title: "Ruby script", body: "def process_data(input)\n  return input.map { |x| x * 2 }\nend", sourceFilename: "code.md", originalCreatedAt: nil)
     let path = categorizer.categorizeOne(note)
-    #expect(path.count >= 2)
-    #expect(path.first == "Poker")
-    #expect(path[1] == "Hand Analysis")
+    #expect(path.first == "Technical")
+}
+
+@Test func categorizeContactInfo() {
+    let categorizer = LocalCategorizer()
+    let note = ParsedNote(title: "John Smith", body: "john@example.com\n555-123-4567", sourceFilename: "contact.md", originalCreatedAt: nil)
+    let path = categorizer.categorizeOne(note)
+    #expect(path == ["People & Contacts", "Contact Info"])
 }
 
 @Test func categorizeBook() {
     let categorizer = LocalCategorizer()
-    let note = ParsedNote(title: "Reading List", body: "Recommend reading Atomic Habits, great book", sourceFilename: "books.md", originalCreatedAt: nil)
+    let note = ParsedNote(title: "Reading List", body: "Must read books for this quarter", sourceFilename: "books.md", originalCreatedAt: nil)
     let path = categorizer.categorizeOne(note)
-    #expect(path.first == "Books & Reading")
+    #expect(path.first == "Learning & Reference")
+    #expect(path.last == "Books & Resources")
 }
 
-@Test func uncategorizedGoesToOther() {
+@Test func fragmentGoesToQuickCaptures() {
     let categorizer = LocalCategorizer()
-    let note = ParsedNote(title: "Random", body: "Some completely random text with no keywords", sourceFilename: "random.md", originalCreatedAt: nil)
+    let note = ParsedNote(title: "0324", body: "", sourceFilename: "0324.md", originalCreatedAt: nil)
     let path = categorizer.categorizeOne(note)
-    #expect(path == ["Other"])
+    #expect(path == ["Quick Captures"])
+}
+
+@Test func categorizeSalesNote() {
+    let categorizer = LocalCategorizer()
+    let note = ParsedNote(title: "Cold Email Strategy", body: "Outreach to prospects via cold email pipeline", sourceFilename: "sales.md", originalCreatedAt: nil)
+    let path = categorizer.categorizeOne(note)
+    #expect(path == ["Work & Projects", "Sales & Outreach"])
+}
+
+@Test func categorizeConferenceNote() {
+    let categorizer = LocalCategorizer()
+    let note = ParsedNote(title: "Quantcon Notes", body: "Key takeaways from the conference keynote", sourceFilename: "conf.md", originalCreatedAt: nil)
+    let path = categorizer.categorizeOne(note)
+    #expect(path == ["Meetings & Events", "Conference Notes"])
 }
 
 @Test func batchCategorizationProducesCallbacks() async {
@@ -50,14 +71,13 @@ import Testing
         callbackCount += 1
     }
 
-    // 25 notes / 20 batch size = 2 batches
-    #expect(callbackCount == 2)
+    #expect(callbackCount == 2) // 25 / 20 = 2 batches
 }
 
 @Test func batchCategorizationProcessesAllNotes() async {
     let categorizer = LocalCategorizer()
     let notes = (0..<5).map { i in
-        ParsedNote(title: "Note \(i)", body: "Call the dentist \(i)", sourceFilename: "note\(i).md", originalCreatedAt: nil)
+        ParsedNote(title: "Task \(i)", body: "Need to finish task \(i)", sourceFilename: "note\(i).md", originalCreatedAt: nil)
     }
 
     var totalNotes = 0

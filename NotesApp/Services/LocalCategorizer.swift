@@ -1,10 +1,10 @@
 import Foundation
 
-// LOCAL CATEGORIZER (no API key needed):
+// LOCAL CATEGORIZER:
 //
-// Keyword-based heuristic categorization for testing the UI.
-// Simulates the streaming experience with batched results.
-// Replace with Claude API for production quality.
+// Priority-based heuristic categorization tuned for real Apple Notes patterns.
+// Detection order: contacts → code → fragments → title keywords → body keywords.
+// Preserves the streaming batch API for animated UI updates.
 
 struct LocalCategorizer {
     private let batchSize = 20
@@ -31,7 +31,6 @@ struct LocalCategorizer {
                 ))
             }
 
-            // Apply to tree store
             for note in categorizedNotes {
                 let nodeID = await treeStore.findOrCreatePath(note.categoryPath)
                 await treeStore.incrementNoteCount(for: nodeID)
@@ -45,7 +44,6 @@ struct LocalCategorizer {
             )
             await onBatchComplete(result, snapshot)
 
-            // Simulate processing time for the streaming animation effect
             try? await Task.sleep(for: .milliseconds(300))
         }
     }
@@ -55,68 +53,291 @@ struct LocalCategorizer {
         categorize(note)
     }
 
-    // MARK: - Keyword-based categorization
+    // MARK: - Main categorization logic (priority-ordered detection)
 
     private func categorize(_ note: ParsedNote) -> [String] {
-        let text = (note.title + " " + note.body).lowercased()
+        let title = note.title.lowercased()
+        let body = note.body.lowercased()
+        let full = title + " " + body
+        let wordCount = full.split(separator: " ").count
 
-        // Check each category's keywords — first match wins
-        for (category, keywords) in Self.categoryRules {
-            if keywords.contains(where: { text.contains($0) }) {
-                // Try to find a sub-category
-                if let sub = findSubCategory(text, parent: category) {
-                    return sub
-                }
-                return [category]
-            }
+        // Priority 1: Contact detection
+        if isContactNote(title: title, body: body) {
+            return ["People & Contacts", "Contact Info"]
         }
 
-        return ["Other"]
+        // Priority 2: Code detection
+        if isCodeNote(body: body) {
+            return detectCodeSubcategory(title: title, body: body)
+        }
+
+        // Priority 3: Fragment detection (very short, no clear keywords)
+        if wordCount < 10 && !hasAnyKeyword(full) {
+            return ["Quick Captures"]
+        }
+
+        // Priority 4: Title-based keyword matching
+        if let path = matchKeywords(title) {
+            return path
+        }
+
+        // Priority 5: Body-based keyword matching
+        if let path = matchKeywords(full) {
+            return path
+        }
+
+        // Priority 6: People notes (looser match, after keywords)
+        if isPeopleNote(title: title, body: body) {
+            return ["People & Contacts", "Notes on People"]
+        }
+
+        return ["Quick Captures"]
     }
 
-    private func findSubCategory(_ text: String, parent: String) -> [String]? {
-        guard let subRules = Self.subCategoryRules[parent] else { return nil }
-        for (sub, keywords) in subRules {
-            if keywords.contains(where: { text.contains($0) }) {
-                return [parent, sub]
+    // MARK: - Contact detection
+
+    private static let emailPattern = try! NSRegularExpression(
+        pattern: #"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"#
+    )
+    private static let phonePattern = try! NSRegularExpression(
+        pattern: #"(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}"#
+    )
+
+    private func isContactNote(title: String, body: String) -> Bool {
+        let full = title + " " + body
+        let range = NSRange(full.startIndex..., in: full)
+        let hasEmail = Self.emailPattern.firstMatch(in: full, range: range) != nil
+        let hasPhone = Self.phonePattern.firstMatch(in: full, range: range) != nil
+
+        if !hasEmail && !hasPhone { return false }
+
+        // If it's short and has contact info, it's a contact note
+        let lineCount = body.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        if lineCount <= 5 { return true }
+
+        // "Name, Title at Company" pattern in title
+        let titleHasNamePattern = title.contains(",") && (title.contains(" at ") || title.contains(" @ "))
+        if titleHasNamePattern { return true }
+
+        return false
+    }
+
+    // MARK: - Code detection
+
+    private static let codeKeywords = [
+        "def ", "func ", "function ", "class ", "import ", "require(",
+        "require '", "require \"", "console.", "puts ", "print(",
+        "println(", "return ", "const ", "let ", "var ", "if (", "else {",
+        "end\n", "end ", "=> ", "-> ", "module ", "include ",
+        "#!/", "gem ", "bundle ", "npm ", "pip ", "brew ",
+    ]
+
+    private static let codePatterns = try! NSRegularExpression(
+        pattern: #"(?:^\s{2,}[\w\.\(\)]+|`[^`]+`|\{[^}]+\}|\[[^\]]+\])"#,
+        options: .anchorsMatchLines
+    )
+
+    private func isCodeNote(body: String) -> Bool {
+        let codeKeywordCount = Self.codeKeywords.filter { body.contains($0) }.count
+        if codeKeywordCount >= 2 { return true }
+
+        // Check for indented code blocks (3+ indented lines)
+        let lines = body.components(separatedBy: "\n")
+        let indentedLines = lines.filter { $0.hasPrefix("  ") || $0.hasPrefix("\t") }
+        if indentedLines.count >= 3 { return true }
+
+        // Backtick code blocks
+        if body.contains("```") { return true }
+
+        return false
+    }
+
+    private func detectCodeSubcategory(title: String, body: String) -> [String] {
+        let full = title + " " + body
+        let sysDesignKeywords = ["architecture", "database", "schema", "api ", "server", "deploy",
+                                  "infrastructure", "microservice", "endpoint", "rest ", "graphql",
+                                  "docker", "kubernetes", "aws", "redis", "postgres", "mongo"]
+        if sysDesignKeywords.contains(where: { full.contains($0) }) {
+            return ["Technical", "System Design"]
+        }
+
+        let toolsKeywords = ["bash", "terminal", "shortcut", "install", "config", "setup",
+                              "sublime", "vim", "git ", "zsh", "brew ", ".bashrc", ".zshrc",
+                              "alias ", "chmod", "ssh ", "dotfile"]
+        if toolsKeywords.contains(where: { full.contains($0) }) {
+            return ["Technical", "Tools & Setup"]
+        }
+
+        return ["Technical", "Code & Snippets"]
+    }
+
+    // MARK: - People note detection (loose)
+
+    private func isPeopleNote(title: String, body: String) -> Bool {
+        let peoplePatterns = ["meeting with ", "notes on ", " said ", "spoke with ",
+                               "call with ", "chat with ", "intro to ", "met "]
+        if peoplePatterns.contains(where: { title.contains($0) || body.contains($0) }) {
+            return true
+        }
+        // "Name, Title at Company" in title
+        if title.contains(",") && (title.contains(" at ") || title.contains(" @ ")) {
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Keyword matching
+
+    private func matchKeywords(_ text: String) -> [String]? {
+        for rule in Self.keywordRules {
+            if rule.keywords.contains(where: { text.contains($0) }) {
+                return rule.path
             }
         }
         return nil
     }
 
-    // MARK: - Category rules (keyword → category mapping)
+    private func hasAnyKeyword(_ text: String) -> Bool {
+        Self.keywordRules.contains { rule in
+            rule.keywords.contains(where: { text.contains($0) })
+        }
+    }
 
-    private static let categoryRules: [(String, [String])] = [
-        ("Errands & Tasks", ["pick up", "buy", "call", "schedule", "appointment", "todo", "to-do", "to do", "reminder", "need to", "don't forget", "grocery", "errand"]),
-        ("Work", ["meeting", "project", "deadline", "client", "presentation", "email", "office", "work", "sprint", "standup", "quarterly", "review", "feedback"]),
-        ("Books & Reading", ["book", "reading", "chapter", "author", "novel", "read", "library", "recommend"]),
-        ("Health & Fitness", ["workout", "exercise", "gym", "run", "diet", "health", "doctor", "medicine", "weight", "yoga", "stretch"]),
-        ("Food & Cooking", ["recipe", "cook", "restaurant", "dinner", "lunch", "breakfast", "ingredient", "meal"]),
-        ("Travel", ["flight", "hotel", "trip", "travel", "vacation", "airport", "passport", "itinerary", "visit"]),
-        ("Finance", ["budget", "expense", "invest", "savings", "bank", "tax", "payment", "salary", "money", "price", "cost"]),
-        ("Technology", ["code", "programming", "app", "software", "bug", "feature", "api", "database", "server", "deploy", "swift", "python", "javascript"]),
-        ("Poker", ["poker", "hand", "flop", "turn", "river", "bet", "raise", "fold", "pot", "blinds", "tournament", "cash game", "bluff"]),
-        ("Ideas & Projects", ["idea", "project", "build", "create", "launch", "startup", "brainstorm", "prototype"]),
-        ("Personal", ["birthday", "family", "friend", "gift", "relationship", "wedding", "anniversary"]),
-        ("Learning", ["learn", "course", "tutorial", "study", "class", "lecture", "practice", "lesson"]),
-    ]
+    // MARK: - Keyword rules (ordered by specificity, first match wins)
 
-    private static let subCategoryRules: [String: [(String, [String])]] = [
-        "Books & Reading": [
-            ("Fiction", ["novel", "fiction", "story", "fantasy", "sci-fi", "thriller"]),
-            ("Non-Fiction", ["non-fiction", "nonfiction", "biography", "history", "science", "self-help", "business"]),
-        ],
-        "Technology": [
-            ("Programming", ["code", "programming", "function", "class", "variable", "debug", "compile"]),
-            ("Apps & Tools", ["app", "tool", "software", "chrome", "extension", "plugin"]),
-        ],
-        "Poker": [
-            ("Hand Analysis", ["hand", "flop", "turn", "river", "board", "equity", "range"]),
-            ("Strategy", ["strategy", "position", "bluff", "range", "gto", "exploit"]),
-        ],
-        "Health & Fitness": [
-            ("Workouts", ["workout", "exercise", "gym", "sets", "reps", "bench", "squat"]),
-            ("Nutrition", ["diet", "calories", "protein", "meal", "supplement"]),
-        ],
+    private struct KeywordRule {
+        let path: [String]
+        let keywords: [String]
+    }
+
+    private static let keywordRules: [KeywordRule] = [
+        // -- Poker & Hobbies (very specific, check early) --
+        KeywordRule(path: ["Personal", "Poker & Hobbies"], keywords: [
+            "poker", "flop", "turn river", "big blind", "small blind",
+            "all-in", "all in", "pot odds", "hand history", "holdem",
+            "no limit", "cash game", "tournament", "bluff", "fold",
+            "raise ", "bet ", "blinds",
+        ]),
+
+        // -- Finance & Legal --
+        KeywordRule(path: ["Finance & Legal"], keywords: [
+            "budget", "expense", "invoice", "tax ", "taxes",
+            "legal", "contract", "regulatory", "compliance",
+            "revenue", "profit", "loss", "financial", "accounting",
+            "payroll", "billing", "receipt",
+        ]),
+
+        // -- Conference Notes (before generic meetings) --
+        KeywordRule(path: ["Meetings & Events", "Conference Notes"], keywords: [
+            "conference", "quantcon", "summit", "keynote", "speaker",
+            "expo", "hackathon", "workshop", "seminar", "symposium",
+            "booth", "sponsor",
+        ]),
+
+        // -- Call & Meeting Notes --
+        KeywordRule(path: ["Meetings & Events", "Call & Meeting Notes"], keywords: [
+            "meeting note", "call note", "meeting with", "call with",
+            "agenda", "minutes", "sync ", "standup", "stand-up",
+            "discussion", "action items", "follow up", "debrief",
+            "1:1", "one on one", "retro",
+        ]),
+
+        // -- Sales & Outreach --
+        KeywordRule(path: ["Work & Projects", "Sales & Outreach"], keywords: [
+            "sales", "prospect", "lead ", "leads", "outreach",
+            "cold email", "pitch", "demo ", "pipeline", "crm",
+            "close ", "deal", "quota", "commission", "objection",
+            "follow-up email",
+        ]),
+
+        // -- Templates & Scripts --
+        KeywordRule(path: ["Work & Projects", "Templates & Scripts"], keywords: [
+            "template", "email draft", "draft email", "script for",
+            "copy for", "subject line", "email copy", "swipe file",
+            "canned response",
+        ]),
+
+        // -- Strategy & Planning --
+        KeywordRule(path: ["Work & Projects", "Strategy & Planning"], keywords: [
+            "strategy", "roadmap", "goals", "okr", "timeline",
+            "milestone", "quarterly plan", "annual plan", "initiative",
+            "north star", "kpi", "objective",
+        ]),
+
+        // -- Tasks & Checklists --
+        KeywordRule(path: ["Work & Projects", "Tasks & Checklists"], keywords: [
+            "task", "todo", "to-do", "to do", "checklist", "sprint",
+            "deliverable", "deadline", "due date", "action item",
+            "priority", "backlog", "jira", "ticket", "assigned",
+            "need to", "don't forget", "reminder",
+        ]),
+
+        // -- System Design (catch non-code system design) --
+        KeywordRule(path: ["Technical", "System Design"], keywords: [
+            "architecture", "database", "schema", "api design",
+            "infrastructure", "microservice", "deploy", "devops",
+            "docker", "kubernetes", "aws ", "ci/cd", "load balancer",
+        ]),
+
+        // -- Tools & Setup --
+        KeywordRule(path: ["Technical", "Tools & Setup"], keywords: [
+            "bash ", "terminal", "shortcut", "install ", "config",
+            "setup", "sublime", "vim ", "git ", "zsh", "dotfile",
+            "cli ", "command line",
+        ]),
+
+        // -- Product Ideas --
+        KeywordRule(path: ["Ideas & Insights", "Product Ideas"], keywords: [
+            "idea", "feature idea", "build ", "product idea",
+            "app idea", "startup", "mvp", "prototype", "side project",
+            "what if we", "we should build",
+        ]),
+
+        // -- Business Ideas --
+        KeywordRule(path: ["Ideas & Insights", "Business Ideas"], keywords: [
+            "market", "monetize", "pricing", "competitor",
+            "business model", "growth", "acquisition", "retention",
+            "funnel", "conversion", "unit economics",
+        ]),
+
+        // -- Tutorials & Guides --
+        KeywordRule(path: ["Learning & Reference", "Tutorials & Guides"], keywords: [
+            "tutorial", "guide", "how to", "step by step", "learn ",
+            "course", "lesson", "walkthrough", "cheat sheet",
+        ]),
+
+        // -- Books & Resources --
+        KeywordRule(path: ["Learning & Reference", "Books & Resources"], keywords: [
+            "book ", "books", "reading list", "article", "podcast",
+            "video", "resource", "recommend", "must read", "tldr",
+        ]),
+
+        // -- Travel --
+        KeywordRule(path: ["Personal", "Travel"], keywords: [
+            "flight", "hotel", "trip", "travel", "airport",
+            "restaurant", "itinerary", "airbnb", "booking",
+            "vacation", "passport", "packing",
+        ]),
+
+        // -- Health & Wellness --
+        KeywordRule(path: ["Personal", "Health & Wellness"], keywords: [
+            "doctor", "health", "gym", "workout", "exercise",
+            "diet", "medical", "appointment", "prescription",
+            "therapy", "mental health", "yoga", "meditation",
+            "weight", "calories",
+        ]),
+
+        // -- Shopping & Errands --
+        KeywordRule(path: ["Personal", "Shopping & Errands"], keywords: [
+            "buy ", "pick up", "grocery", "store", "order",
+            "return ", "errand", "shopping", "amazon", "shipped",
+            "delivery", "cart",
+        ]),
+
+        // -- Broad work catch-all (last resort before Quick Captures) --
+        KeywordRule(path: ["Work & Projects"], keywords: [
+            "work", "project", "client", "presentation",
+            "email", "office", "quarterly", "review", "feedback",
+        ]),
     ]
 }

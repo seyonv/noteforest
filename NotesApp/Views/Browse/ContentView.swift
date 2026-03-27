@@ -28,6 +28,12 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.3), value: viewModel.phase)
+        .onAppear {
+            // On return visits: if DB has notes but tree is empty, rebuild and go to browse
+            if !allNotes.isEmpty && viewModel.treeViewModel.roots.isEmpty {
+                viewModel.rebuildTreeFromDatabase(categories: Array(allCategories))
+            }
+        }
     }
 
     // MARK: - Browse View
@@ -149,13 +155,6 @@ struct ContentView: View {
 
             if !viewModel.treeViewModel.roots.isEmpty {
                 TreeView(viewModel: viewModel.treeViewModel)
-            } else if !allCategories.isEmpty {
-                // Rebuild tree from SwiftData on return visits
-                Text("Categories loaded from database")
-                    .font(DesignTokens.fontCaption)
-                    .foregroundStyle(DesignTokens.textTertiary)
-                    .padding()
-                    .onAppear { rebuildTreeFromDatabase() }
             } else {
                 Text("No categories yet")
                     .font(DesignTokens.fontCaption)
@@ -256,15 +255,6 @@ struct ContentView: View {
             if !todos.contains(where: { $0.text.lowercased() == item.text.lowercased() }) {
                 todos.append(item)
             }
-        }
-    }
-
-    private func rebuildTreeFromDatabase() {
-        // Build tree from SwiftData categories on return visits
-        let roots = allCategories.filter { $0.parent == nil }
-        for root in roots {
-            let storeNode = CategoryTreeStore.TreeNode(name: root.name, depth: root.depth)
-            // This is a simplified rebuild — full implementation would recurse children
         }
     }
 
