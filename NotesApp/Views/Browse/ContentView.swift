@@ -36,11 +36,21 @@ struct ContentView: View {
             sidebar
                 .frame(minWidth: DesignTokens.sidebarWidth)
         } content: {
-            // Note list
-            NoteListView(
-                notes: notesForSelection,
-                selectedNoteID: $selectedNoteID
-            )
+            // Category detail with Organized/Original toggle
+            if let categoryID = viewModel.treeViewModel.selectedCategoryID,
+               let categoryName = selectedCategoryName {
+                CategoryDetailView(
+                    categoryName: categoryName,
+                    notes: notesForSelection,
+                    selectedNoteID: $selectedNoteID
+                )
+            } else {
+                // All notes — plain list
+                NoteListView(
+                    notes: notesForSelection,
+                    selectedNoteID: $selectedNoteID
+                )
+            }
         } detail: {
             // Note detail
             NoteDetailView(note: selectedNote)
@@ -124,6 +134,24 @@ struct ContentView: View {
             return allNotes.filter { $0.category?.id == categoryID }
         }
         return allNotes
+    }
+
+    private var selectedCategoryName: String? {
+        guard let id = viewModel.treeViewModel.selectedCategoryID else { return nil }
+        // Check tree view model first (during/after import)
+        if let name = findNodeName(id, in: viewModel.treeViewModel.roots) {
+            return name
+        }
+        // Fall back to SwiftData
+        return allCategories.first { $0.id == id }?.name
+    }
+
+    private func findNodeName(_ id: UUID, in nodes: [TreeNodeState]) -> String? {
+        for node in nodes {
+            if node.id == id { return node.name }
+            if let found = findNodeName(id, in: node.children) { return found }
+        }
+        return nil
     }
 
     private var selectedNote: NoteEntry? {
