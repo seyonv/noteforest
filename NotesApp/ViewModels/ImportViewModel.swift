@@ -3,23 +3,23 @@ import SwiftData
 
 // IMPORT FLOW STATE MACHINE:
 //
-//   .ready ──(user picks folder)──▶ .importing
-//     │                                 │
-//     │                       (all batches done)
-//     │                                 │
-//     │                                 ▼
-//     │                            .celebration
-//     │                                 │
-//     │                           (auto or tap)
-//     │                                 │
-//     │                                 ▼
-//     └─────────────────────────▶  .browsing
+//   .ready ──(user picks folder/files)──▶ .importing
+//     │                                        │
+//     │                              (all batches done)
+//     │                                        │
+//     │                                        ▼
+//     │                                   .celebration
+//     │                                        │
+//     │                                  (auto or tap)
+//     │                                        │
+//     │                                        ▼
+//     └────────────────────────────────▶  .browsing
 
 enum ImportPhase: Equatable {
-    case ready       // Ready to import
-    case importing   // Categorization in progress
-    case celebration // Import complete, showing stats
-    case browsing    // Normal use
+    case ready
+    case importing
+    case celebration
+    case browsing
 }
 
 @Observable
@@ -32,13 +32,15 @@ final class ImportViewModel {
 
     let treeViewModel = TreeViewModel()
 
-    // MARK: - Import
+    // Maps noteIndex → category node ID (built during categorization)
+    private var noteCategorizationMap: [Int: UUID] = [:]
+
+    // MARK: - Import from directory
 
     func importFromDirectory(_ url: URL, modelContext: ModelContext) async {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
 
-        // Parse markdown files
         let parser = MarkdownParser()
         do {
             parsedNotes = try parser.parseDirectory(at: url)
@@ -52,32 +54,10 @@ final class ImportViewModel {
             return
         }
 
-        treeViewModel.totalNotes = parsedNotes.count
-        phase = .importing
-        errorMessage = nil
-
-        // Use local categorizer for testing (no API key needed)
-        let categorizer = LocalCategorizer()
-        await categorizer.categorize(notes: parsedNotes) { [weak self] batchResult, treeSnapshot in
-            guard let self else { return }
-            await MainActor.run {
-                let processed = (batchResult.batchIndex + 1) * 20
-                self.totalCategorized = min(processed, self.parsedNotes.count)
-                self.treeViewModel.updateFromSnapshot(treeSnapshot, notesProcessed: self.totalCategorized)
-            }
-        }
-
-        // Save to SwiftData
-        saveToPersistence(modelContext: modelContext)
-        treeViewModel.markComplete()
-        phase = .celebration
-
-        // Auto-transition to browsing after delay
-        try? await Task.sleep(for: .seconds(3))
-        if phase == .celebration {
-            phase = .browsing
-        }
+        await runCategorization(modelContext: modelContext)
     }
+
+    // MARK: - Import individual files
 
     func importFiles(_ urls: [URL], modelContext: ModelContext) async {
         let parser = MarkdownParser()
@@ -98,7 +78,18 @@ final class ImportViewModel {
         }
 
         parsedNotes = notes
+        await runCategorization(modelContext: modelContext)
+    }
+
+    func skipToBrowsing() {
+        phase = .browsing
+    }
+
+    // MARK: - Core categorization pipeline
+
+    private func runCategorization(modelContext: ModelContext) async {
         treeViewModel.totalNotes = parsedNotes.count
+        noteCategorizationMap = [:]
         phase = .importing
         errorMessage = nil
 
@@ -106,6 +97,16 @@ final class ImportViewModel {
         await categorizer.categorize(notes: parsedNotes) { [weak self] batchResult, treeSnapshot in
             guard let self else { return }
             await MainActor.run {
+                // Track which note got which category
+                for note in batchResult.notes {
+                    if let lastPathComponent = note.categoryPath.last {
+                        // Find the leaf node ID in the snapshot
+                        if let nodeID = self.findNodeID(named: note.categoryPath, in: treeSnapshot) {
+                            self.noteCategorizationMap[note.noteIndex] = nodeID
+                        }
+                    }
+                }
+
                 let processed = (batchResult.batchIndex + 1) * 20
                 self.totalCategorized = min(processed, self.parsedNotes.count)
                 self.treeViewModel.updateFromSnapshot(treeSnapshot, notesProcessed: self.totalCategorized)
@@ -122,8 +123,19 @@ final class ImportViewModel {
         }
     }
 
-    func skipToBrowsing() {
-        phase = .browsing
+    // MARK: - Find node ID by walking a category path in the tree snapshot
+
+    private func findNodeID(named path: [String], in roots: [CategoryTreeStore.TreeNode]) -> UUID? {
+        var nodes = roots
+        var found: CategoryTreeStore.TreeNode?
+        for name in path {
+            guard let node = nodes.first(where: { $0.name.lowercased() == name.lowercased() }) else {
+                return found?.id
+            }
+            found = node
+            nodes = node.children
+        }
+        return found?.id
     }
 
     // MARK: - Persistence
@@ -132,6 +144,7 @@ final class ImportViewModel {
         let treeRoots = treeViewModel.roots
         var categoryMap: [UUID: CategoryNode] = [:]
 
+        // Create category nodes
         func createCategoryNodes(_ nodes: [TreeNodeState], parent: CategoryNode?) {
             for node in nodes {
                 let category = CategoryNode(name: node.name, depth: node.depth, parent: parent)
@@ -141,16 +154,23 @@ final class ImportViewModel {
                 createCategoryNodes(node.children, parent: category)
             }
         }
-
         createCategoryNodes(treeRoots, parent: nil)
 
-        for note in parsedNotes {
+        // Create note entries WITH category assignment
+        for (index, note) in parsedNotes.enumerated() {
             let entry = NoteEntry(
                 sourceFilename: note.sourceFilename,
                 title: note.title,
                 body: note.body,
                 originalCreatedAt: note.originalCreatedAt
             )
+
+            // Link note to its category
+            if let categoryNodeID = noteCategorizationMap[index],
+               let category = categoryMap[categoryNodeID] {
+                entry.category = category
+            }
+
             modelContext.insert(entry)
         }
 
