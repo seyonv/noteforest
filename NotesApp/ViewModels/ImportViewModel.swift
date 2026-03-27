@@ -79,6 +79,49 @@ final class ImportViewModel {
         }
     }
 
+    func importFiles(_ urls: [URL], modelContext: ModelContext) async {
+        let parser = MarkdownParser()
+        var notes: [ParsedNote] = []
+
+        for url in urls {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+
+            if let note = try? parser.parseFile(at: url) {
+                notes.append(note)
+            }
+        }
+
+        guard !notes.isEmpty else {
+            errorMessage = "No valid Markdown files found. Make sure you selected .md files."
+            return
+        }
+
+        parsedNotes = notes
+        treeViewModel.totalNotes = parsedNotes.count
+        phase = .importing
+        errorMessage = nil
+
+        let categorizer = LocalCategorizer()
+        await categorizer.categorize(notes: parsedNotes) { [weak self] batchResult, treeSnapshot in
+            guard let self else { return }
+            await MainActor.run {
+                let processed = (batchResult.batchIndex + 1) * 20
+                self.totalCategorized = min(processed, self.parsedNotes.count)
+                self.treeViewModel.updateFromSnapshot(treeSnapshot, notesProcessed: self.totalCategorized)
+            }
+        }
+
+        saveToPersistence(modelContext: modelContext)
+        treeViewModel.markComplete()
+        phase = .celebration
+
+        try? await Task.sleep(for: .seconds(3))
+        if phase == .celebration {
+            phase = .browsing
+        }
+    }
+
     func skipToBrowsing() {
         phase = .browsing
     }

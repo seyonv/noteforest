@@ -1,8 +1,10 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ImportSelectorView: View {
     @Bindable var viewModel: ImportViewModel
     @Environment(\.modelContext) private var modelContext
+    @State private var showFolderPicker = false
     @State private var showFilePicker = false
 
     var body: some View {
@@ -16,7 +18,7 @@ struct ImportSelectorView: View {
                     .foregroundStyle(DesignTokens.textPrimary)
                     .multilineTextAlignment(.center)
 
-                Text("Import your Apple Notes and watch AI create a perfect category tree in real-time.")
+                Text("Import your Apple Notes and watch them get organized in real-time.")
                     .font(DesignTokens.fontBody)
                     .foregroundStyle(DesignTokens.textSecondary)
                     .multilineTextAlignment(.center)
@@ -25,16 +27,25 @@ struct ImportSelectorView: View {
             // Import options
             VStack(spacing: DesignTokens.spacingDefault) {
                 Button {
-                    showFilePicker = true
+                    showFolderPicker = true
                 } label: {
-                    Label("Import from Markdown Files", systemImage: "folder")
+                    Label("Select Notes Folder", systemImage: "folder")
                         .frame(maxWidth: 300)
                         .padding(.vertical, DesignTokens.spacingDefault)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(DesignTokens.accent)
 
-                Text("Export your notes from Apple Notes as Markdown,\nthen select the folder here.")
+                Button {
+                    showFilePicker = true
+                } label: {
+                    Label("Select Individual Files", systemImage: "doc.text")
+                        .frame(maxWidth: 300)
+                        .padding(.vertical, DesignTokens.spacingDefault)
+                }
+                .buttonStyle(.bordered)
+
+                Text("Export your notes from Apple Notes as Markdown,\nthen select the folder or files here.")
                     .font(DesignTokens.fontCaption)
                     .foregroundStyle(DesignTokens.textTertiary)
                     .multilineTextAlignment(.center)
@@ -62,8 +73,9 @@ struct ImportSelectorView: View {
         .padding(DesignTokens.spacingSection)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DesignTokens.bgPrimary)
+        // Folder picker
         .fileImporter(
-            isPresented: $showFilePicker,
+            isPresented: $showFolderPicker,
             allowedContentTypes: [.folder],
             allowsMultipleSelection: false
         ) { result in
@@ -75,6 +87,22 @@ struct ImportSelectorView: View {
                 }
             case .failure(let error):
                 viewModel.errorMessage = "Could not open folder: \(error.localizedDescription)"
+            }
+        }
+        // Individual file picker (select .md files directly)
+        .fileImporter(
+            isPresented: $showFilePicker,
+            allowedContentTypes: [UTType(filenameExtension: "md") ?? .plainText],
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard !urls.isEmpty else { return }
+                Task {
+                    await viewModel.importFiles(urls, modelContext: modelContext)
+                }
+            case .failure(let error):
+                viewModel.errorMessage = "Could not open files: \(error.localizedDescription)"
             }
         }
     }
