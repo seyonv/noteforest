@@ -50,6 +50,11 @@ struct LocalCategorizer {
         }
     }
 
+    /// Categorize a single note (public, for adding new notes)
+    func categorizeOne(_ note: ParsedNote) -> [String] {
+        categorize(note)
+    }
+
     // MARK: - Keyword-based categorization
 
     private func categorize(_ note: ParsedNote) -> [String] {

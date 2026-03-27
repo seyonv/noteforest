@@ -4,8 +4,12 @@ import SwiftData
 struct ContentView: View {
     @State private var viewModel = ImportViewModel()
     @State private var selectedNoteID: UUID?
+    @State private var showAddNote = false
+    @State private var showTodos = false
+    @State private var todos: [PossibleTodo] = []
     @Query(sort: \NoteEntry.importedAt, order: .reverse) private var allNotes: [NoteEntry]
     @Query(sort: \CategoryNode.sortOrder) private var allCategories: [CategoryNode]
+    @Environment(\.modelContext) private var modelContext
 
     var body: some View {
         Group {
@@ -32,30 +36,36 @@ struct ContentView: View {
     private var browseView: some View {
         #if os(macOS)
         NavigationSplitView {
-            // Sidebar: category tree
             sidebar
                 .frame(minWidth: DesignTokens.sidebarWidth)
         } content: {
-            // Category detail with Organized/Original toggle
-            if let categoryID = viewModel.treeViewModel.selectedCategoryID,
-               let categoryName = selectedCategoryName {
+            if showTodos {
+                TodosView(todos: $todos) { noteID in
+                    showTodos = false
+                    selectedNoteID = noteID
+                }
+            } else if let _ = viewModel.treeViewModel.selectedCategoryID,
+                      let categoryName = selectedCategoryName {
                 CategoryDetailView(
                     categoryName: categoryName,
                     notes: notesForSelection,
                     selectedNoteID: $selectedNoteID
                 )
             } else {
-                // All notes — plain list
                 NoteListView(
                     notes: notesForSelection,
                     selectedNoteID: $selectedNoteID
                 )
             }
         } detail: {
-            // Note detail
             NoteDetailView(note: selectedNote)
         }
         .navigationSplitViewStyle(.balanced)
+        .sheet(isPresented: $showAddNote) {
+            AddNoteView { title, body in
+                viewModel.addNote(title: title, body: body, modelContext: modelContext)
+            }
+        }
         #else
         NavigationStack {
             sidebar
@@ -65,35 +75,38 @@ struct ContentView: View {
                         .navigationTitle(allCategories.first { $0.id == categoryID }?.name ?? "Notes")
                 }
         }
+        .sheet(isPresented: $showAddNote) {
+            AddNoteView { title, body in
+                viewModel.addNote(title: title, body: body, modelContext: modelContext)
+            }
+        }
         #endif
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             // "All Notes" link
-            HStack {
-                Image(systemName: "note.text")
-                    .foregroundStyle(DesignTokens.textSecondary)
-                Text("All Notes")
-                    .font(DesignTokens.fontTreeNode)
-                Spacer()
-                Text("\(allNotes.count)")
-                    .font(DesignTokens.fontBadge)
-                    .foregroundStyle(DesignTokens.textTertiary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(DesignTokens.bgSecondary)
-                    .clipShape(Capsule())
-            }
-            .padding(.horizontal, DesignTokens.spacingDefault)
-            .padding(.vertical, DesignTokens.spacingTight)
-            .background(
-                RoundedRectangle(cornerRadius: DesignTokens.radiusBadge)
-                    .fill(viewModel.treeViewModel.selectedCategoryID == nil ? DesignTokens.accentSubtle : Color.clear)
-            )
-            .contentShape(Rectangle())
-            .onTapGesture {
+            sidebarRow(
+                icon: "note.text",
+                label: "All Notes",
+                count: allNotes.count,
+                isSelected: viewModel.treeViewModel.selectedCategoryID == nil && !showTodos
+            ) {
+                showTodos = false
                 viewModel.treeViewModel.selectCategory(nil)
+            }
+
+            // "Possible To-Dos" link
+            sidebarRow(
+                icon: "checklist",
+                label: "Possible To-Dos",
+                count: todos.filter { $0.status == .pending }.count,
+                isSelected: showTodos,
+                accentBadge: true
+            ) {
+                showTodos = true
+                viewModel.treeViewModel.selectCategory(nil)
+                extractTodos()
             }
 
             Divider()
@@ -103,7 +116,6 @@ struct ContentView: View {
             if !viewModel.treeViewModel.roots.isEmpty {
                 TreeView(viewModel: viewModel.treeViewModel)
             } else {
-                // Load from SwiftData if tree view model is empty (return visit)
                 Text("No categories yet")
                     .font(DesignTokens.fontCaption)
                     .foregroundStyle(DesignTokens.textTertiary)
@@ -112,22 +124,85 @@ struct ContentView: View {
 
             Spacer()
 
-            // Import more button
+            // Bottom actions
             Divider()
-            Button {
-                viewModel.phase = .ready
-            } label: {
-                Label("Import More Notes", systemImage: "plus.circle")
-                    .font(DesignTokens.fontCaption)
-                    .foregroundStyle(DesignTokens.textSecondary)
+
+            HStack(spacing: DesignTokens.spacingDefault) {
+                Button {
+                    showAddNote = true
+                } label: {
+                    Label("New Note", systemImage: "square.and.pencil")
+                        .font(DesignTokens.fontCaption)
+                        .foregroundStyle(DesignTokens.accent)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    viewModel.phase = .ready
+                } label: {
+                    Label("Import", systemImage: "square.and.arrow.down")
+                        .font(DesignTokens.fontCaption)
+                        .foregroundStyle(DesignTokens.textSecondary)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             .padding(DesignTokens.spacingDefault)
         }
         .background(DesignTokens.bgSecondary)
+        .onAppear { extractTodos() }
+        .onChange(of: allNotes.count) { extractTodos() }
+    }
+
+    // MARK: - Sidebar row helper
+
+    private func sidebarRow(
+        icon: String,
+        label: String,
+        count: Int,
+        isSelected: Bool,
+        accentBadge: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack {
+            Image(systemName: icon)
+                .foregroundStyle(accentBadge && count > 0 ? DesignTokens.accent : DesignTokens.textSecondary)
+            Text(label)
+                .font(DesignTokens.fontTreeNode)
+            Spacer()
+            if count > 0 {
+                Text("\(count)")
+                    .font(DesignTokens.fontBadge)
+                    .foregroundStyle(accentBadge ? .white : DesignTokens.textTertiary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(accentBadge ? DesignTokens.accent : DesignTokens.bgSecondary)
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, DesignTokens.spacingDefault)
+        .padding(.vertical, DesignTokens.spacingTight)
+        .background(
+            RoundedRectangle(cornerRadius: DesignTokens.radiusBadge)
+                .fill(isSelected ? DesignTokens.accentSubtle : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { action() }
     }
 
     // MARK: - Helpers
+
+    private func extractTodos() {
+        let extractor = TodoExtractor()
+        let extracted = extractor.extractTodos(from: Array(allNotes))
+        // Preserve status of existing todos
+        for extracted in extracted {
+            if !todos.contains(where: { $0.text.lowercased() == extracted.text.lowercased() }) {
+                todos.append(extracted)
+            }
+        }
+    }
 
     private var notesForSelection: [NoteEntry] {
         if let categoryID = viewModel.treeViewModel.selectedCategoryID {
@@ -138,11 +213,9 @@ struct ContentView: View {
 
     private var selectedCategoryName: String? {
         guard let id = viewModel.treeViewModel.selectedCategoryID else { return nil }
-        // Check tree view model first (during/after import)
         if let name = findNodeName(id, in: viewModel.treeViewModel.roots) {
             return name
         }
-        // Fall back to SwiftData
         return allCategories.first { $0.id == id }?.name
     }
 

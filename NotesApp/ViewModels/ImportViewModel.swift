@@ -32,34 +32,11 @@ final class ImportViewModel {
 
     let treeViewModel = TreeViewModel()
 
-    // Maps noteIndex → category node ID (built during categorization)
     private var noteCategorizationMap: [Int: UUID] = [:]
 
-    // MARK: - Import from directory
+    // MARK: - Unified import (auto-detects folders vs files)
 
-    func importFromDirectory(_ url: URL, modelContext: ModelContext) async {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-
-        let parser = MarkdownParser()
-        do {
-            parsedNotes = try parser.parseDirectory(at: url)
-        } catch {
-            errorMessage = "Failed to read notes: \(error.localizedDescription)"
-            return
-        }
-
-        guard !parsedNotes.isEmpty else {
-            errorMessage = "No Markdown files found in this folder. Make sure you exported from Apple Notes as Markdown."
-            return
-        }
-
-        await runCategorization(modelContext: modelContext)
-    }
-
-    // MARK: - Import individual files
-
-    func importFiles(_ urls: [URL], modelContext: ModelContext) async {
+    func importURLs(_ urls: [URL], modelContext: ModelContext) async {
         let parser = MarkdownParser()
         var notes: [ParsedNote] = []
 
@@ -67,18 +44,49 @@ final class ImportViewModel {
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
 
-            if let note = try? parser.parseFile(at: url) {
-                notes.append(note)
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                // It's a folder — parse all .md files inside
+                if let dirNotes = try? parser.parseDirectory(at: url) {
+                    notes.append(contentsOf: dirNotes)
+                }
+            } else {
+                // It's a file — parse it directly
+                if let note = try? parser.parseFile(at: url) {
+                    notes.append(note)
+                }
             }
         }
 
         guard !notes.isEmpty else {
-            errorMessage = "No valid Markdown files found. Make sure you selected .md files."
+            errorMessage = "No Markdown files found. Make sure you selected .md files or a folder containing them."
             return
         }
 
         parsedNotes = notes
         await runCategorization(modelContext: modelContext)
+    }
+
+    // MARK: - Add a new note
+
+    func addNote(title: String, body: String, modelContext: ModelContext) {
+        let entry = NoteEntry(
+            sourceFilename: "manual-\(UUID().uuidString.prefix(8)).md",
+            title: title.isEmpty ? "Untitled" : title,
+            body: body
+        )
+
+        // Categorize locally
+        let parsed = ParsedNote(title: entry.title, body: body, sourceFilename: entry.sourceFilename, originalCreatedAt: nil)
+        let categorizer = LocalCategorizer()
+        let path = categorizer.categorizeOne(parsed)
+
+        // Find or create the category in SwiftData
+        let category = findOrCreateCategory(path: path, modelContext: modelContext)
+        entry.category = category
+
+        modelContext.insert(entry)
+        try? modelContext.save()
     }
 
     func skipToBrowsing() {
@@ -97,13 +105,9 @@ final class ImportViewModel {
         await categorizer.categorize(notes: parsedNotes) { [weak self] batchResult, treeSnapshot in
             guard let self else { return }
             await MainActor.run {
-                // Track which note got which category
                 for note in batchResult.notes {
-                    if let lastPathComponent = note.categoryPath.last {
-                        // Find the leaf node ID in the snapshot
-                        if let nodeID = self.findNodeID(named: note.categoryPath, in: treeSnapshot) {
-                            self.noteCategorizationMap[note.noteIndex] = nodeID
-                        }
+                    if let nodeID = self.findNodeID(named: note.categoryPath, in: treeSnapshot) {
+                        self.noteCategorizationMap[note.noteIndex] = nodeID
                     }
                 }
 
@@ -123,7 +127,7 @@ final class ImportViewModel {
         }
     }
 
-    // MARK: - Find node ID by walking a category path in the tree snapshot
+    // MARK: - Helpers
 
     private func findNodeID(named path: [String], in roots: [CategoryTreeStore.TreeNode]) -> UUID? {
         var nodes = roots
@@ -138,13 +142,35 @@ final class ImportViewModel {
         return found?.id
     }
 
+    private func findOrCreateCategory(path: [String], modelContext: ModelContext) -> CategoryNode? {
+        guard !path.isEmpty else { return nil }
+
+        // Try to find existing category chain
+        let descriptor = FetchDescriptor<CategoryNode>()
+        let allCategories = (try? modelContext.fetch(descriptor)) ?? []
+
+        var parent: CategoryNode? = nil
+        for (depth, name) in path.enumerated() {
+            if let existing = allCategories.first(where: {
+                $0.name.lowercased() == name.lowercased() && $0.depth == depth && $0.parent?.id == parent?.id
+            }) {
+                parent = existing
+            } else {
+                let newCategory = CategoryNode(name: name, depth: depth, parent: parent)
+                modelContext.insert(newCategory)
+                parent = newCategory
+            }
+        }
+
+        return parent
+    }
+
     // MARK: - Persistence
 
     private func saveToPersistence(modelContext: ModelContext) {
         let treeRoots = treeViewModel.roots
         var categoryMap: [UUID: CategoryNode] = [:]
 
-        // Create category nodes
         func createCategoryNodes(_ nodes: [TreeNodeState], parent: CategoryNode?) {
             for node in nodes {
                 let category = CategoryNode(name: node.name, depth: node.depth, parent: parent)
@@ -156,7 +182,6 @@ final class ImportViewModel {
         }
         createCategoryNodes(treeRoots, parent: nil)
 
-        // Create note entries WITH category assignment
         for (index, note) in parsedNotes.enumerated() {
             let entry = NoteEntry(
                 sourceFilename: note.sourceFilename,
@@ -165,7 +190,6 @@ final class ImportViewModel {
                 originalCreatedAt: note.originalCreatedAt
             )
 
-            // Link note to its category
             if let categoryNodeID = noteCategorizationMap[index],
                let category = categoryMap[categoryNodeID] {
                 entry.category = category
