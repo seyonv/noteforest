@@ -3,25 +3,19 @@ import SwiftData
 
 // IMPORT FLOW STATE MACHINE:
 //
-//   .setup ──(API key entered)──▶ .ready
-//     │                              │
-//     │                    (user picks folder)
-//     │                              │
-//     │                              ▼
-//     │                         .importing
-//     │                              │
-//     │                    (all batches done)
-//     │                              │
-//     │                              ▼
-//     │                        .celebration
-//     │                              │
-//     │                        (auto or tap)
-//     │                              │
-//     │                              ▼
-//     └──────────────────────▶  .browsing
+//   .ready ──(user picks folder)──▶ .importing
+//     │                                 │
+//     │                       (all batches done)
+//     │                                 │
+//     │                                 ▼
+//     │                            .celebration
+//     │                                 │
+//     │                           (auto or tap)
+//     │                                 │
+//     │                                 ▼
+//     └─────────────────────────▶  .browsing
 
 enum ImportPhase: Equatable {
-    case setup       // Need API key
     case ready       // Ready to import
     case importing   // Categorization in progress
     case celebration // Import complete, showing stats
@@ -31,35 +25,12 @@ enum ImportPhase: Equatable {
 @Observable
 @MainActor
 final class ImportViewModel {
-    var phase: ImportPhase = .setup
+    var phase: ImportPhase = .ready
     var errorMessage: String?
-    var apiKey: String = ""
     var parsedNotes: [ParsedNote] = []
     var totalCategorized: Int = 0
 
     let treeViewModel = TreeViewModel()
-
-    private var engine: CategorizationEngine?
-
-    init() {
-        if let savedKey = KeychainService.loadAPIKey() {
-            apiKey = savedKey
-            phase = .ready
-        }
-    }
-
-    // MARK: - API Key
-
-    func saveAPIKey() {
-        guard !apiKey.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        do {
-            try KeychainService.saveAPIKey(apiKey.trimmingCharacters(in: .whitespaces))
-            phase = .ready
-            errorMessage = nil
-        } catch {
-            errorMessage = "Failed to save API key: \(error.localizedDescription)"
-        }
-    }
 
     // MARK: - Import
 
@@ -85,45 +56,26 @@ final class ImportViewModel {
         phase = .importing
         errorMessage = nil
 
-        // Run categorization
-        let engine = CategorizationEngine()
-        self.engine = engine
-
-        do {
-            try await engine.categorize(
-                notes: parsedNotes,
-                apiKey: apiKey
-            ) { [weak self] batchResult, treeSnapshot in
-                guard let self else { return }
-                await MainActor.run {
-                    let processed = (batchResult.batchIndex + 1) * 20
-                    self.totalCategorized = min(processed, self.parsedNotes.count)
-                    self.treeViewModel.updateFromSnapshot(treeSnapshot, notesProcessed: self.totalCategorized)
-                }
-            }
-
-            // Save to SwiftData
+        // Use local categorizer for testing (no API key needed)
+        let categorizer = LocalCategorizer()
+        await categorizer.categorize(notes: parsedNotes) { [weak self] batchResult, treeSnapshot in
+            guard let self else { return }
             await MainActor.run {
-                saveToPersistence(modelContext: modelContext)
-                treeViewModel.markComplete()
-                phase = .celebration
+                let processed = (batchResult.batchIndex + 1) * 20
+                self.totalCategorized = min(processed, self.parsedNotes.count)
+                self.treeViewModel.updateFromSnapshot(treeSnapshot, notesProcessed: self.totalCategorized)
             }
+        }
 
-            // Auto-transition to browsing after delay
-            try? await Task.sleep(for: .seconds(3))
-            await MainActor.run {
-                if phase == .celebration {
-                    phase = .browsing
-                }
-            }
-        } catch {
-            await MainActor.run {
-                errorMessage = "Import failed: \(error.localizedDescription)"
-                if totalCategorized == 0 {
-                    phase = .ready
-                }
-                // If partially done, stay in importing state so user can see partial results
-            }
+        // Save to SwiftData
+        saveToPersistence(modelContext: modelContext)
+        treeViewModel.markComplete()
+        phase = .celebration
+
+        // Auto-transition to browsing after delay
+        try? await Task.sleep(for: .seconds(3))
+        if phase == .celebration {
+            phase = .browsing
         }
     }
 
@@ -134,7 +86,6 @@ final class ImportViewModel {
     // MARK: - Persistence
 
     private func saveToPersistence(modelContext: ModelContext) {
-        // Build category nodes from tree
         let treeRoots = treeViewModel.roots
         var categoryMap: [UUID: CategoryNode] = [:]
 
@@ -150,8 +101,6 @@ final class ImportViewModel {
 
         createCategoryNodes(treeRoots, parent: nil)
 
-        // Create note entries (we'll need the categorization results from the engine)
-        // For now, save notes without category assignment — the tree structure is the main value
         for note in parsedNotes {
             let entry = NoteEntry(
                 sourceFilename: note.sourceFilename,

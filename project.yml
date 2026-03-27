@@ -7,6 +7,23 @@ options:
   groupSortPosition: top
   createIntermediateGroups: true
 
+schemes:
+  NotesApp:
+    build:
+      targets:
+        NotesApp: all
+    run:
+      config: Debug
+      executable: NotesApp
+    test:
+      config: Debug
+      targets:
+        - NotesAppTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+
 settings:
   base:
     SWIFT_VERSION: "5.9"

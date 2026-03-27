@@ -10,9 +10,6 @@ struct ContentView: View {
     var body: some View {
         Group {
             switch viewModel.phase {
-            case .setup:
-                APIKeySetupView(viewModel: viewModel)
-
             case .ready:
                 ImportSelectorView(viewModel: viewModel)
 
