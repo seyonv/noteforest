@@ -14,12 +14,9 @@ struct CategoryDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // View mode toggle
             header
-
             Divider()
 
-            // Content based on mode
             switch viewMode {
             case .organized:
                 organizedView
@@ -32,7 +29,7 @@ struct CategoryDetailView: View {
         .onChange(of: notes.count) { synthesizeNotes() }
     }
 
-    // MARK: - Header with toggle
+    // MARK: - Header
 
     private var header: some View {
         HStack {
@@ -41,14 +38,15 @@ struct CategoryDetailView: View {
                     .font(DesignTokens.fontSectionHeader)
                     .foregroundStyle(DesignTokens.textPrimary)
 
-                Text("\(notes.count) note\(notes.count == 1 ? "" : "s")")
-                    .font(DesignTokens.fontCaption)
-                    .foregroundStyle(DesignTokens.textTertiary)
+                if let synthesized {
+                    Text(synthesized.summary)
+                        .font(DesignTokens.fontCaption)
+                        .foregroundStyle(DesignTokens.textTertiary)
+                }
             }
 
             Spacer()
 
-            // Toggle
             Picker("View", selection: $viewMode) {
                 ForEach(CategoryViewMode.allCases, id: \.self) { mode in
                     Text(mode.rawValue).tag(mode)
@@ -62,35 +60,22 @@ struct CategoryDetailView: View {
         .background(DesignTokens.bgSecondary.opacity(0.5))
     }
 
-    // MARK: - Organized (synthesized) view
+    // MARK: - Organized view with sections + sub-sections
 
     private var organizedView: some View {
         ScrollView {
             if let synthesized {
-                VStack(alignment: .leading, spacing: DesignTokens.spacingComfortable) {
-                    // Summary badge
-                    Text(synthesized.summary)
-                        .font(DesignTokens.fontCaption)
-                        .foregroundStyle(DesignTokens.textTertiary)
-                        .padding(.horizontal, DesignTokens.spacingDefault)
-                        .padding(.vertical, 4)
-                        .background(DesignTokens.bgSecondary)
-                        .clipShape(Capsule())
-
-                    // Sections
+                LazyVStack(alignment: .leading, spacing: DesignTokens.spacingSection) {
                     ForEach(synthesized.sections) { section in
-                        SynthesizedSectionView(section: section)
+                        SectionView(section: section)
                     }
                 }
                 .padding(DesignTokens.spacingComfortable)
             } else {
-                ProgressView()
-                    .padding()
+                ProgressView().padding()
             }
         }
     }
-
-    // MARK: - Synthesize
 
     private func synthesizeNotes() {
         let synthesizer = NoteSynthesizer()
@@ -99,35 +84,91 @@ struct CategoryDetailView: View {
     }
 }
 
-struct SynthesizedSectionView: View {
+// MARK: - Section view (H2 level)
+
+struct SectionView: View {
     let section: SynthesizedSection
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.spacingTight) {
-            // Section heading
+        VStack(alignment: .leading, spacing: DesignTokens.spacingDefault) {
+            // Section header
             Text(section.heading)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(DesignTokens.textPrimary)
 
-            // Bullets
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(section.bullets.enumerated()), id: \.offset) { _, bullet in
-                    HStack(alignment: .top, spacing: 8) {
-                        Circle()
-                            .fill(DesignTokens.accent)
-                            .frame(width: 5, height: 5)
-                            .padding(.top, 6)
+            // Sub-sections (H3 level)
+            ForEach(section.subSections) { sub in
+                SubSectionView(subSection: sub)
+            }
 
-                        Text(bullet)
-                            .font(DesignTokens.fontBody)
-                            .foregroundStyle(DesignTokens.textPrimary)
-                            .textSelection(.enabled)
-                    }
+            // Ungrouped bullets
+            if !section.ungroupedBullets.isEmpty {
+                BulletListView(bullets: section.ungroupedBullets)
+            }
+        }
+        .padding(DesignTokens.spacingComfortable)
+        .background(DesignTokens.bgSecondary.opacity(0.2))
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusCard))
+    }
+}
+
+// MARK: - Sub-section view (H3 level)
+
+struct SubSectionView: View {
+    let subSection: SynthesizedSubSection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.spacingTight) {
+            // Sub-heading with accent left border
+            HStack(spacing: DesignTokens.spacingTight) {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(DesignTokens.accent)
+                    .frame(width: 3)
+
+                Text(subSection.heading)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DesignTokens.accent)
+            }
+            .frame(height: 20)
+
+            BulletListView(bullets: subSection.bullets)
+        }
+        .padding(.leading, DesignTokens.spacingTight)
+    }
+}
+
+// MARK: - Bullet list with markdown-aware rendering
+
+struct BulletListView: View {
+    let bullets: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(bullets.enumerated()), id: \.offset) { _, bullet in
+                HStack(alignment: .top, spacing: 8) {
+                    Circle()
+                        .fill(DesignTokens.treeConnector)
+                        .frame(width: 4, height: 4)
+                        .padding(.top, 7)
+
+                    // Render with bold markdown support
+                    renderMarkdownText(bullet)
+                        .textSelection(.enabled)
                 }
             }
         }
-        .padding(DesignTokens.spacingDefault)
-        .background(DesignTokens.bgSecondary.opacity(0.3))
-        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusCard))
+    }
+
+    @ViewBuilder
+    private func renderMarkdownText(_ text: String) -> some View {
+        if let attributed = try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            Text(attributed)
+                .font(DesignTokens.fontBody)
+                .foregroundStyle(DesignTokens.textPrimary)
+        } else {
+            Text(text)
+                .font(DesignTokens.fontBody)
+                .foregroundStyle(DesignTokens.textPrimary)
+        }
     }
 }

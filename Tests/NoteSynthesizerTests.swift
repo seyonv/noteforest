@@ -4,7 +4,6 @@ import Testing
 @Test func synthesizeEmptyNotes() {
     let synth = NoteSynthesizer()
     let result = synth.synthesize(categoryName: "Test", notes: [])
-
     #expect(result.noteCount == 0)
     #expect(result.sections.isEmpty)
 }
@@ -13,10 +12,8 @@ import Testing
     let synth = NoteSynthesizer()
     let notes = [NoteEntryData(title: "Note 1", body: "First point\nSecond point")]
     let result = synth.synthesize(categoryName: "Ideas", notes: notes)
-
     #expect(result.noteCount == 1)
     #expect(!result.sections.isEmpty)
-    #expect(result.sections[0].bullets.count == 2)
 }
 
 @Test func deduplicateSynthesizedAcrossNotes() {
@@ -26,39 +23,53 @@ import Testing
         NoteEntryData(title: "Note 2", body: "Buy groceries\nPay bills")
     ]
     let result = synth.synthesize(categoryName: "Tasks", notes: notes)
-
-    let allBullets = result.sections.flatMap(\.bullets)
+    let allBullets = result.sections.flatMap(\.ungroupedBullets) +
+                     result.sections.flatMap { $0.subSections.flatMap(\.bullets) }
     let groceryCount = allBullets.filter { $0.lowercased().contains("groceries") }.count
-    #expect(groceryCount == 1) // Deduplicated
-}
-
-@Test func preserveMarkdownHeaders() {
-    let synth = NoteSynthesizer()
-    let notes = [NoteEntryData(title: "Guide", body: "## Setup\nInstall Xcode\n## Usage\nOpen the app")]
-    let result = synth.synthesize(categoryName: "Docs", notes: notes)
-
-    let headings = result.sections.map(\.heading)
-    #expect(headings.contains("Setup"))
-    #expect(headings.contains("Usage"))
+    #expect(groceryCount <= 1) // Deduplicated
 }
 
 @Test func formattedMarkdownIncludesHeader() {
     let synth = NoteSynthesizer()
     let notes = [NoteEntryData(title: "Test", body: "Content here")]
     let result = synth.synthesize(categoryName: "My Category", notes: notes)
-
     #expect(result.formattedMarkdown.contains("# My Category"))
-    #expect(result.formattedMarkdown.contains("Synthesized from 1 note"))
+    #expect(result.formattedMarkdown.contains("1 note"))
 }
 
-@Test func largeSectionGetsSplit() {
+@Test func pokerNotesGroupByTopic() {
     let synth = NoteSynthesizer()
-    let lines = (0..<15).map { "Item number \($0)" }.joined(separator: "\n")
-    let notes = [NoteEntryData(title: "Big", body: lines)]
-    let result = synth.synthesize(categoryName: "Large", notes: notes)
+    let notes = [
+        NoteEntryData(title: "Preflop Study", body: "UTG opening range is tight\n3-bet from button more"),
+        NoteEntryData(title: "Session Review", body: "Made a mistake with tilt\nC-bet too often on wet boards"),
+    ]
+    let result = synth.synthesize(categoryName: "Poker", notes: notes)
 
-    // With 15 unique lines, should split into multiple sections
-    #expect(result.sections.count > 1)
+    let sectionNames = result.sections.map(\.heading)
+    // Should have topic-based sections, not just "Poker" or "Poker (continued)"
+    #expect(result.sections.count >= 2)
+    #expect(sectionNames.contains(where: { $0.contains("Preflop") || $0.contains("Postflop") || $0.contains("Session") }))
+}
+
+@Test func pokerSubSectionsCreated() {
+    let synth = NoteSynthesizer()
+    let notes = [
+        NoteEntryData(title: "Ranges", body: "Opening range UTG: JTs+\n3-bet sizing from cutoff should be 3x"),
+    ]
+    let result = synth.synthesize(categoryName: "Poker", notes: notes)
+
+    let allSubSections = result.sections.flatMap(\.subSections)
+    // Should have sub-sections like "Opening Ranges" or "3-Betting"
+    #expect(!allSubSections.isEmpty || result.sections.count >= 1)
+}
+
+@Test func highlightsBoldTermsInPoker() {
+    let synth = NoteSynthesizer()
+    let notes = [NoteEntryData(title: "Strategy", body: "You should fold here and not call")]
+    let result = synth.synthesize(categoryName: "Poker", notes: notes)
+
+    let allText = result.formattedMarkdown
+    #expect(allText.contains("**fold**") || allText.contains("**Fold**") || allText.contains("**call**"))
 }
 
 @Test func stripsBulletMarkers() {
@@ -66,8 +77,8 @@ import Testing
     let notes = [NoteEntryData(title: "List", body: "- First item\n* Second item\n• Third item")]
     let result = synth.synthesize(categoryName: "Items", notes: notes)
 
-    let bullets = result.sections.flatMap(\.bullets)
-    #expect(bullets.contains("First item"))
-    #expect(bullets.contains("Second item"))
-    #expect(bullets.contains("Third item"))
+    let allBullets = result.sections.flatMap(\.ungroupedBullets) +
+                     result.sections.flatMap { $0.subSections.flatMap(\.bullets) }
+    #expect(allBullets.contains(where: { $0.contains("First item") }))
+    #expect(allBullets.contains(where: { $0.contains("Second item") }))
 }

@@ -211,11 +211,42 @@ struct LocalCategorizer {
     }
 
     private static let keywordRules: [KeywordRule] = [
-        // -- Poker & Hobbies (very specific, check early) --
-        KeywordRule(path: ["Personal", "Poker & Hobbies"], keywords: [
-            "poker", "flop", "turn river", "big blind", "small blind",
-            "all-in", "all in", "pot odds", "hand history", "holdem",
-            "no limit", "cash game", "tournament", "bluff", "fold",
+        // -- Poker (top-level, with sub-categories) --
+        KeywordRule(path: ["Poker", "Strategy & Theory"], keywords: [
+            "gto", "solver", "equilibrium", "range", "equity",
+            "pot odds", "implied odds", "ev ", "expected value",
+            "mdf", "polariz", "merged range", "node lock",
+            "exploitat", "frequency",
+        ]),
+        KeywordRule(path: ["Poker", "Preflop"], keywords: [
+            "preflop", "pre-flop", "opening range", "open raise",
+            "3-bet", "3bet", "4-bet", "4bet", "squeeze", "cold call",
+            "utg", "hijack", "cutoff", "button", "small blind", "big blind",
+            "limp", "open fold",
+        ]),
+        KeywordRule(path: ["Poker", "Postflop"], keywords: [
+            "flop", "turn", "river", "c-bet", "cbet", "continuation bet",
+            "bet size", "overbet", "check-raise", "check raise",
+            "barrel", "probe", "donk", "board texture",
+            "dry board", "wet board",
+        ]),
+        KeywordRule(path: ["Poker", "Player Reads"], keywords: [
+            "fish", "station", "maniac", "nit", "recreational",
+            "villain", "tell", "tendency", "opponent", "player type",
+            "read ", "exploit", "adjust",
+        ]),
+        KeywordRule(path: ["Poker", "Session Notes"], keywords: [
+            "session", "buy-in", "buy in", "bankroll", "tilt",
+            "mistake", "leak", "discipline", "table select",
+            "cash game", "deep stack",
+        ]),
+        KeywordRule(path: ["Poker", "Hand Analysis"], keywords: [
+            "hand history", "hand analysis", "holdem",
+            "all-in", "all in", "pot ", "showdown",
+        ]),
+        // Catch-all poker
+        KeywordRule(path: ["Poker"], keywords: [
+            "poker", "no limit", "tournament", "bluff", "fold",
             "raise ", "bet ", "blinds",
         ]),
 

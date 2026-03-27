@@ -13,8 +13,21 @@ import Testing
     let categorizer = LocalCategorizer()
     let note = ParsedNote(title: "Poker Session", body: "Played the tournament, went all-in preflop", sourceFilename: "poker.md", originalCreatedAt: nil)
     let path = categorizer.categorizeOne(note)
-    #expect(path.first == "Personal")
-    #expect(path.last == "Poker & Hobbies")
+    #expect(path.first == "Poker")
+}
+
+@Test func categorizePokerStrategy() {
+    let categorizer = LocalCategorizer()
+    let note = ParsedNote(title: "GTO vs Exploitative", body: "Solver shows equilibrium play at this node", sourceFilename: "gto.md", originalCreatedAt: nil)
+    let path = categorizer.categorizeOne(note)
+    #expect(path == ["Poker", "Strategy & Theory"])
+}
+
+@Test func categorizePokerPreflop() {
+    let categorizer = LocalCategorizer()
+    let note = ParsedNote(title: "Preflop 3-bet sizing", body: "3-bet from the button should be 3x", sourceFilename: "preflop.md", originalCreatedAt: nil)
+    let path = categorizer.categorizeOne(note)
+    #expect(path == ["Poker", "Preflop"])
 }
 
 @Test func categorizeCodeSnippet() {
