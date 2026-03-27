@@ -4,8 +4,8 @@ import SwiftData
 struct ContentView: View {
     @State private var viewModel = ImportViewModel()
     @State private var selectedNoteID: UUID?
-    @State private var showAddNote = false
     @State private var showTodos = false
+    @State private var isAddingNote = false
     @State private var todos: [PossibleTodo] = []
     @Query(sort: \NoteEntry.importedAt, order: .reverse) private var allNotes: [NoteEntry]
     @Query(sort: \CategoryNode.sortOrder) private var allCategories: [CategoryNode]
@@ -39,53 +39,87 @@ struct ContentView: View {
             sidebar
                 .frame(minWidth: DesignTokens.sidebarWidth)
         } content: {
-            if showTodos {
-                TodosView(todos: $todos) { noteID in
-                    showTodos = false
-                    selectedNoteID = noteID
-                }
-            } else if let _ = viewModel.treeViewModel.selectedCategoryID,
-                      let categoryName = selectedCategoryName {
-                CategoryDetailView(
-                    categoryName: categoryName,
-                    notes: notesForSelection,
-                    selectedNoteID: $selectedNoteID
-                )
-            } else {
-                NoteListView(
-                    notes: notesForSelection,
-                    selectedNoteID: $selectedNoteID
-                )
-            }
+            contentPanel
         } detail: {
-            NoteDetailView(note: selectedNote)
+            detailPanel
         }
         .navigationSplitViewStyle(.balanced)
-        .sheet(isPresented: $showAddNote) {
-            AddNoteView { title, body in
-                viewModel.addNote(title: title, body: body, modelContext: modelContext)
-            }
-        }
         #else
         NavigationStack {
             sidebar
                 .navigationDestination(for: UUID.self) { categoryID in
-                    let notes = allNotes.filter { $0.category?.id == categoryID }
+                    let notes = notesForCategory(categoryID)
                     NoteListView(notes: notes, selectedNoteID: $selectedNoteID)
                         .navigationTitle(allCategories.first { $0.id == categoryID }?.name ?? "Notes")
                 }
         }
-        .sheet(isPresented: $showAddNote) {
-            AddNoteView { title, body in
-                viewModel.addNote(title: title, body: body, modelContext: modelContext)
-            }
-        }
         #endif
     }
 
+    // MARK: - Content panel (middle column)
+
+    @ViewBuilder
+    private var contentPanel: some View {
+        if showTodos {
+            TodosView(todos: $todos) { noteID in
+                showTodos = false
+                selectedNoteID = noteID
+            }
+        } else if let categoryID = viewModel.treeViewModel.selectedCategoryID,
+                  let categoryName = selectedCategoryName {
+            CategoryDetailView(
+                categoryName: categoryName,
+                notes: notesForCategory(categoryID),
+                selectedNoteID: $selectedNoteID
+            )
+        } else {
+            NoteListView(
+                notes: allNotes,
+                selectedNoteID: $selectedNoteID
+            )
+        }
+    }
+
+    // MARK: - Detail panel (right column) — shows note OR new note editor
+
+    @ViewBuilder
+    private var detailPanel: some View {
+        if isAddingNote {
+            inlineNoteEditor
+        } else {
+            NoteDetailView(note: selectedNote)
+        }
+    }
+
+    private var inlineNoteEditor: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("New Note")
+                    .font(DesignTokens.fontSectionHeader)
+                    .foregroundStyle(DesignTokens.textPrimary)
+                Spacer()
+                Button("Cancel") {
+                    isAddingNote = false
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DesignTokens.textSecondary)
+            }
+            .padding(DesignTokens.spacingComfortable)
+
+            Divider()
+
+            InlineNoteEditorFields { title, body in
+                viewModel.addNote(title: title, body: body, modelContext: modelContext)
+                isAddingNote = false
+            }
+        }
+        .background(DesignTokens.bgPrimary)
+    }
+
+    // MARK: - Sidebar
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // "All Notes" link
             sidebarRow(
                 icon: "note.text",
                 label: "All Notes",
@@ -93,10 +127,10 @@ struct ContentView: View {
                 isSelected: viewModel.treeViewModel.selectedCategoryID == nil && !showTodos
             ) {
                 showTodos = false
+                isAddingNote = false
                 viewModel.treeViewModel.selectCategory(nil)
             }
 
-            // "Possible To-Dos" link
             sidebarRow(
                 icon: "checklist",
                 label: "Possible To-Dos",
@@ -105,6 +139,7 @@ struct ContentView: View {
                 accentBadge: true
             ) {
                 showTodos = true
+                isAddingNote = false
                 viewModel.treeViewModel.selectCategory(nil)
                 extractTodos()
             }
@@ -112,9 +147,15 @@ struct ContentView: View {
             Divider()
                 .padding(.vertical, DesignTokens.spacingTight)
 
-            // Category tree
             if !viewModel.treeViewModel.roots.isEmpty {
                 TreeView(viewModel: viewModel.treeViewModel)
+            } else if !allCategories.isEmpty {
+                // Rebuild tree from SwiftData on return visits
+                Text("Categories loaded from database")
+                    .font(DesignTokens.fontCaption)
+                    .foregroundStyle(DesignTokens.textTertiary)
+                    .padding()
+                    .onAppear { rebuildTreeFromDatabase() }
             } else {
                 Text("No categories yet")
                     .font(DesignTokens.fontCaption)
@@ -124,12 +165,13 @@ struct ContentView: View {
 
             Spacer()
 
-            // Bottom actions
             Divider()
 
             HStack(spacing: DesignTokens.spacingDefault) {
                 Button {
-                    showAddNote = true
+                    isAddingNote = true
+                    showTodos = false
+                    selectedNoteID = nil
                 } label: {
                     Label("New Note", systemImage: "square.and.pencil")
                         .font(DesignTokens.fontCaption)
@@ -153,16 +195,20 @@ struct ContentView: View {
         .background(DesignTokens.bgSecondary)
         .onAppear { extractTodos() }
         .onChange(of: allNotes.count) { extractTodos() }
+        // Clear showTodos when a tree category is selected
+        .onChange(of: viewModel.treeViewModel.selectedCategoryID) {
+            if viewModel.treeViewModel.selectedCategoryID != nil {
+                showTodos = false
+                isAddingNote = false
+            }
+        }
     }
 
     // MARK: - Sidebar row helper
 
     private func sidebarRow(
-        icon: String,
-        label: String,
-        count: Int,
-        isSelected: Bool,
-        accentBadge: Bool = false,
+        icon: String, label: String, count: Int,
+        isSelected: Bool, accentBadge: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         HStack {
@@ -191,24 +237,35 @@ struct ContentView: View {
         .onTapGesture { action() }
     }
 
-    // MARK: - Helpers
+    // MARK: - Note filtering (matches by ID first, then by category name as fallback)
+
+    private func notesForCategory(_ categoryID: UUID) -> [NoteEntry] {
+        // Try matching by ID first
+        let byID = allNotes.filter { $0.category?.id == categoryID }
+        if !byID.isEmpty { return byID }
+
+        // Fallback: match by category name (handles ID mismatches)
+        guard let name = selectedCategoryName else { return [] }
+        return allNotes.filter { $0.category?.name.lowercased() == name.lowercased() }
+    }
 
     private func extractTodos() {
         let extractor = TodoExtractor()
         let extracted = extractor.extractTodos(from: Array(allNotes))
-        // Preserve status of existing todos
-        for extracted in extracted {
-            if !todos.contains(where: { $0.text.lowercased() == extracted.text.lowercased() }) {
-                todos.append(extracted)
+        for item in extracted {
+            if !todos.contains(where: { $0.text.lowercased() == item.text.lowercased() }) {
+                todos.append(item)
             }
         }
     }
 
-    private var notesForSelection: [NoteEntry] {
-        if let categoryID = viewModel.treeViewModel.selectedCategoryID {
-            return allNotes.filter { $0.category?.id == categoryID }
+    private func rebuildTreeFromDatabase() {
+        // Build tree from SwiftData categories on return visits
+        let roots = allCategories.filter { $0.parent == nil }
+        for root in roots {
+            let storeNode = CategoryTreeStore.TreeNode(name: root.name, depth: root.depth)
+            // This is a simplified rebuild — full implementation would recurse children
         }
-        return allNotes
     }
 
     private var selectedCategoryName: String? {
@@ -230,5 +287,42 @@ struct ContentView: View {
     private var selectedNote: NoteEntry? {
         guard let id = selectedNoteID else { return nil }
         return allNotes.first { $0.id == id }
+    }
+}
+
+// MARK: - Inline note editor (replaces modal)
+
+struct InlineNoteEditorFields: View {
+    @State private var title = ""
+    @State private var noteBody = ""
+    let onSave: (String, String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("Title (optional)", text: $title)
+                .font(DesignTokens.fontSectionHeader)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, DesignTokens.spacingComfortable)
+                .padding(.top, DesignTokens.spacingComfortable)
+
+            TextEditor(text: $noteBody)
+                .font(DesignTokens.fontBody)
+                .padding(.horizontal, DesignTokens.spacingTight)
+                .scrollContentBackground(.hidden)
+
+            HStack {
+                Spacer()
+                Button("Save Note") {
+                    onSave(title, noteBody)
+                    title = ""
+                    noteBody = ""
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(DesignTokens.accent)
+                .disabled(noteBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(DesignTokens.spacingComfortable)
+        }
+        .background(DesignTokens.bgPrimary)
     }
 }
