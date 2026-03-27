@@ -6,6 +6,7 @@ struct ContentView: View {
     @State private var selectedNoteID: UUID?
     @State private var showTodos = false
     @State private var isAddingNote = false
+    @State private var showCommandPalette = false
     @State private var todos: [PossibleTodo] = []
     @Query(sort: \NoteEntry.importedAt, order: .reverse) private var allNotes: [NoteEntry]
     @Query(sort: \CategoryNode.sortOrder) private var allCategories: [CategoryNode]
@@ -28,8 +29,8 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.3), value: viewModel.phase)
+        .focusedSceneValue(\.showCommandPalette, $showCommandPalette)
         .onAppear {
-            // On return visits: if DB has notes but tree is empty, rebuild and go to browse
             if !allNotes.isEmpty && viewModel.treeViewModel.roots.isEmpty {
                 viewModel.rebuildTreeFromDatabase(categories: Array(allCategories))
             }
@@ -50,6 +51,41 @@ struct ContentView: View {
             detailPanel
         }
         .navigationSplitViewStyle(.balanced)
+        .overlay {
+            if showCommandPalette {
+                // Dimmed background
+                Color.black.opacity(0.3)
+                    .ignoresSafeArea()
+                    .onTapGesture { showCommandPalette = false }
+
+                // Command palette centered near top
+                VStack {
+                    CommandPaletteView(
+                        isPresented: $showCommandPalette,
+                        allNotes: allNotes,
+                        allCategories: Array(allCategories),
+                        treeRoots: viewModel.treeViewModel.roots,
+                        onSelectNote: { noteID in
+                            showTodos = false
+                            isAddingNote = false
+                            selectedNoteID = noteID
+                        },
+                        onSelectCategory: { categoryID in
+                            showTodos = false
+                            isAddingNote = false
+                            viewModel.treeViewModel.selectCategory(categoryID)
+                        },
+                        onAction: { action in
+                            handlePaletteAction(action)
+                        }
+                    )
+                    .padding(.top, 80)
+                    Spacer()
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
+            }
+        }
+        .animation(.spring(response: 0.2, dampingFraction: 0.9), value: showCommandPalette)
         #else
         NavigationStack {
             sidebar
@@ -234,6 +270,28 @@ struct ContentView: View {
         )
         .contentShape(Rectangle())
         .onTapGesture { action() }
+    }
+
+    // MARK: - Palette action handler
+
+    private func handlePaletteAction(_ action: PaletteAction) {
+        switch action {
+        case .newNote:
+            isAddingNote = true
+            showTodos = false
+            selectedNoteID = nil
+        case .importNotes:
+            viewModel.phase = .ready
+        case .showAllNotes:
+            showTodos = false
+            isAddingNote = false
+            viewModel.treeViewModel.selectCategory(nil)
+        case .showTodos:
+            showTodos = true
+            isAddingNote = false
+            viewModel.treeViewModel.selectCategory(nil)
+            extractTodos()
+        }
     }
 
     // MARK: - Note filtering (matches by ID first, then by category name as fallback)
