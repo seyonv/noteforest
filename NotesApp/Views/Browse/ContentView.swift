@@ -129,7 +129,9 @@ struct ContentView: View {
         if isAddingNote {
             inlineNoteEditor
         } else {
-            NoteDetailView(note: selectedNote)
+            NoteDetailView(note: selectedNote) {
+                selectedNoteID = nil
+            }
         }
     }
 

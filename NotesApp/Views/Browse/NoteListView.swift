@@ -4,6 +4,9 @@ import SwiftData
 struct NoteListView: View {
     let notes: [NoteEntry]
     @Binding var selectedNoteID: UUID?
+    @Environment(\.modelContext) private var modelContext
+    @State private var noteToDelete: NoteEntry?
+    @State private var showDeleteConfirm = false
 
     var body: some View {
         if notes.isEmpty {
@@ -22,6 +25,14 @@ struct NoteListView: View {
                             isSelected: selectedNoteID == note.id
                         )
                         .onTapGesture { selectedNoteID = note.id }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                noteToDelete = note
+                                showDeleteConfirm = true
+                            } label: {
+                                Label("Delete Note", systemImage: "trash")
+                            }
+                        }
 
                         if note.id != notes.last?.id {
                             Divider()
@@ -31,7 +42,25 @@ struct NoteListView: View {
                 }
                 .padding(.vertical, DesignTokens.spacingTight)
             }
+            .alert("Delete Note?", isPresented: $showDeleteConfirm) {
+                Button("Cancel", role: .cancel) { noteToDelete = nil }
+                Button("Delete", role: .destructive) { performDelete() }
+            } message: {
+                if let note = noteToDelete {
+                    Text("Delete \"\(note.title)\"? This cannot be undone.")
+                }
+            }
         }
+    }
+
+    private func performDelete() {
+        guard let note = noteToDelete else { return }
+        if selectedNoteID == note.id {
+            selectedNoteID = nil
+        }
+        modelContext.delete(note)
+        try? modelContext.save()
+        noteToDelete = nil
     }
 }
 

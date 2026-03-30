@@ -2,8 +2,11 @@ import SwiftUI
 
 struct NoteDetailView: View {
     let note: NoteEntry?
+    var onDelete: (() -> Void)?
     @State private var isEditing = false
     @State private var editText = ""
+    @State private var showDeleteConfirm = false
+    @Environment(\.modelContext) private var modelContext
 
     var body: some View {
         if let note {
@@ -21,6 +24,7 @@ struct NoteDetailView: View {
                             if isEditing {
                                 note.body = editText
                                 note.updatedAt = Date()
+                                try? modelContext.save()
                             } else {
                                 editText = note.body
                             }
@@ -28,6 +32,14 @@ struct NoteDetailView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(DesignTokens.accent)
+
+                        Button {
+                            showDeleteConfirm = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .foregroundStyle(DesignTokens.textTertiary)
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     // Category breadcrumb
@@ -35,7 +47,7 @@ struct NoteDetailView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "folder")
                                 .font(.system(size: 11))
-                            Text(category.name)
+                            Text(categoryBreadcrumb(category))
                                 .font(DesignTokens.fontCaption)
                         }
                         .foregroundStyle(DesignTokens.textTertiary)
@@ -55,6 +67,7 @@ struct NoteDetailView: View {
                         TextEditor(text: $editText)
                             .font(.system(.body, design: .monospaced))
                             .frame(minHeight: 300)
+                            .scrollContentBackground(.hidden)
                     } else {
                         Text(note.body)
                             .font(DesignTokens.fontBody)
@@ -65,6 +78,16 @@ struct NoteDetailView: View {
                 .padding(DesignTokens.spacingSection)
             }
             .background(DesignTokens.bgPrimary)
+            .alert("Delete Note?", isPresented: $showDeleteConfirm) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    modelContext.delete(note)
+                    try? modelContext.save()
+                    onDelete?()
+                }
+            } message: {
+                Text("Delete \"\(note.title)\"? This cannot be undone.")
+            }
         } else {
             VStack {
                 Text("Select a note to view it")
@@ -74,5 +97,15 @@ struct NoteDetailView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DesignTokens.bgPrimary)
         }
+    }
+
+    private func categoryBreadcrumb(_ category: CategoryNode) -> String {
+        var parts: [String] = [category.name]
+        var current = category.parent
+        while let parent = current {
+            parts.insert(parent.name, at: 0)
+            current = parent.parent
+        }
+        return parts.joined(separator: " > ")
     }
 }

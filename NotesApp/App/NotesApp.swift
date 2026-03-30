@@ -17,9 +17,21 @@ struct NotesApp: App {
                 }
                 .keyboardShortcut("k", modifiers: .command)
             }
+            CommandGroup(after: .newItem) {
+                Button("Quick Note") {
+                    // MenuBarExtra handles this via ⌥⌘N
+                }
+                .keyboardShortcut("n", modifiers: [.option, .command])
+            }
         }
 
         #if os(macOS)
+        MenuBarExtra("Notes", systemImage: "note.text") {
+            MenuBarCaptureView()
+                .modelContainer(for: [CategoryNode.self, NoteEntry.self])
+        }
+        .menuBarExtraStyle(.window)
+
         Settings {
             SettingsView()
         }
