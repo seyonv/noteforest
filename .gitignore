@@ -14,3 +14,26 @@ DerivedData/
 *.dSYM.zip
 *.dSYM
 .DS_Store
+
+# Secrets & credentials — never commit API keys
+.env
+.env.*
+*.pem
+*.key
+secrets.json
+api_keys.json
+
+# User note data — never commit personal notes
+# Sample fixtures under Resources/SampleNotes/ are explicitly allowed below.
+MyNotes/
+my_notes/
+personal_notes/
+ImportedNotes/
+exported_notes/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+NoteStore*
+
+# Allow synthetic test fixtures
+!Resources/SampleNotes/
